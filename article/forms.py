@@ -47,6 +47,12 @@ class CasereportForm(forms.ModelForm):
 
 
         }
+    def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            today = timezone.now().date()
+            self.fields['conference'].queryset = Conference.objects.filter(
+                 closing_date__gt=today
+        )
 
 class ArticleForm(forms.ModelForm):
     abstracttype = forms.Select(attrs={'class':'form-control'})
