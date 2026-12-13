@@ -19,7 +19,6 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import EmailMessage
 
 
-
 def register(request):
     print('this is being call')
     faculties = Faculty.objects.all()

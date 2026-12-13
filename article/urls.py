@@ -2,6 +2,8 @@ from django.contrib import admin
 from django.urls import path
 from . import views
 
+#app_name = 'article'
+
 urlpatterns = [
 
     path('', views.create_abstract, name='create_abstract'),
@@ -23,7 +25,10 @@ urlpatterns = [
 
     path('reviewerResult/<int:pk>/', views.reviewerResult, name='reviewerResult'),
 
-    path('export', views.exportall, name='export')
+    path('export', views.exportall, name='export'),
+    path('export-approved-abstracts/<int:pk>/', 
+         views.export_approved_abstracts, name='export_approved_abstracts'),
+
 
 
 

@@ -11,10 +11,16 @@ from django.template.loader import render_to_string
 from authors.models import Authors
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
-from docx import Document
 from django.core.mail import EmailMultiAlternatives
 from django.utils.html import strip_tags
 from django.db.models import Exists, OuterRef 
+
+from django.utils import timezone
+from docx import Document
+from docx.shared import Inches, Pt, RGBColor
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.section import WD_SECTION
+from io import BytesIO
 
 
 
@@ -241,6 +247,116 @@ def view_abstract(request, id):
     }
     
     return render(request, 'article/view_abstract.html', context)
+
+
+@login_required
+def export_approved_abstracts(request, pk):
+    faculty = get_object_or_404(Faculty, pk=pk)
+    abstracts = Article.objects.filter(faculty=faculty, status='Accepted')
+
+    print(abstracts.count())
+    
+
+    doc = Document()
+
+    # Set page margins
+    section = doc.sections[0]
+    section.top_margin = Inches(0.7)
+    section.bottom_margin = Inches(0.7)
+    section.left_margin = Inches(0.8)
+    section.right_margin = Inches(0.8)
+
+    # Document heading
+    heading = doc.add_heading(
+        'APPROVED ABSTRACTS', 0
+    )
+    heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    subtitle = doc.add_paragraph(
+        f'Total Approved Abstracts: {abstracts.count()}'
+    )
+    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    doc.add_paragraph(
+        f'Generated on: {timezone.now().strftime("%d %B %Y")}'
+    )
+
+    # Loop through approved abstracts
+    for index, abstract in enumerate(abstracts, start=1):
+
+        # Abstract title
+        title = doc.add_heading(
+            f'{index}. {abstract.title}', level=1
+        )
+
+        # Author information
+        authors = getattr(abstract, 'authors', None)
+
+        if authors:
+            for author in authors.all():
+                p = doc.add_paragraph()
+                p.add_run(author.fullname).bold = True
+
+                if author.affiliation:
+                    p.add_run(f' - {author.affiliation}')
+
+        # Abstract content
+        
+        # Adjust these field names to match your Article model.
+        fields = [
+            ('Presenter name', 'presentername'),
+            ('Presenter email', 'presenteremail'),
+            ('Presenter phone', 'presenterphone'),
+            ('Introduction', 'introduction'),
+            ('Methods', 'methods'),
+            ('Results', 'results'),
+            ('Conclusion', 'conclusion'),
+            ('Limitations', 'limitations'),
+            ('Keywords', 'keywords'),
+            ('French Title', 'frtitle'),
+            ('French Introduction', 'frintroduction'),
+            ('French Methods', 'frmethods'),
+            ('French Results', 'frresults'),
+            ('French Conclusion', 'frconclusion'),
+            ('French Limitations', 'frlimitations'),
+            ('French Keywords', 'frkeywords'),
+            ('Methods', 'methods'),
+            ('status', 'status'),
+            ('submitted_at', 'submitted_at'),
+        ]
+
+        for label, field in fields:
+
+            content = getattr(abstract, field, None)
+
+            if content:
+                doc.add_heading(label, level=2)
+                doc.add_paragraph(str(content))
+
+        # Separate abstracts with page breaks
+        if index < abstracts.count():
+            doc.add_page_break()
+
+    # Save document in memory
+    buffer = BytesIO()
+    doc.save(buffer)
+    buffer.seek(0)
+
+    # Return downloadable Word document
+    response = HttpResponse(
+        buffer.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    )
+
+    response['Content-Disposition'] = (
+        'attachment; filename="approved_abstracts.docx"'
+    )
+
+    return response
+
+
+
+
 
 
 @login_required
@@ -830,6 +946,31 @@ def remove_reviewercasereport(request, casereport_id, reviewer_id):
     return redirect(request.META.get('HTTP_REFERER', '/'))
 
 
+
+
+import re
+
+def clean_xml_text(value):
+    """
+    Remove characters that are invalid in XML 1.0.
+    Preserve normal Unicode characters, tabs and newlines.
+    """
+    if value is None:
+        return ""
+
+    value = str(value)
+
+    # Remove characters not permitted in XML 1.0
+    invalid_xml_chars = (
+        r'[^\x09\x0A\x0D\x20-\uD7FF'
+        r'\uE000-\uFFFD'
+        r'\U00010000-\U0010FFFF]'
+    )
+
+    return re.sub(invalid_xml_chars, '', value)
+
+
+
 @login_required
 def exportall(request):
     conferences = Conference.objects.all()
@@ -840,7 +981,9 @@ def exportall(request):
         faculty = request.POST.get('faculty')
         status = request.POST.get('status')
         typ = request.POST.get('typ')
+
         document = Document()
+        
         if typ == 'casereport':
             casereports = Casereport.objects.filter(abstracttype='casereport',
                                                     conference_id=conference, 
@@ -849,26 +992,26 @@ def exportall(request):
                                                     )
             for casereport in casereports:
                 document.add_heading(casereport.title, level=1)
-                document.add_paragraph(f'Author:{casereport.user}')
-                document.add_paragraph(f'Presenter Name:{casereport.presentername}')
-                document.add_paragraph(f'Presenter Email:{casereport.presenteremail}')
-                document.add_paragraph(f'Presenter Phone:{casereport.presenterphone}')
+                document.add_paragraph(f'Author:{clean_xml_text(casereport.user)}')
+                document.add_paragraph(f'Presenter Name:{clean_xml_text(casereport.presentername)}')
+                document.add_paragraph(f'Presenter Email:{clean_xml_text(casereport.presenteremail)}')
+                document.add_paragraph(f'Presenter Phone:{clean_xml_text(casereport.presenterphone)}')
                 for author in casereport.authors.all():
                     document.add_paragraph(
-                        f"{author.fullname }, {author.email }, {author.phone }, ({author.affiliation})"
+                        f"{clean_xml_text(author.fullname)}, {clean_xml_text(author.email)}, {clean_xml_text(author.phone)}, ({clean_xml_text(author.affiliation)})"
                     )
-                document.add_paragraph(f'Case Report:{casereport.casereport}')
-                document.add_paragraph(f'Keywords:{casereport.keywords}')
+                document.add_paragraph(f'Case Report:{clean_xml_text(casereport.casereport)}')
+                document.add_paragraph(f'Keywords:{clean_xml_text(casereport.keywords)}')
 
-                document.add_paragraph(f'French Title :{casereport.frtitle}')
-                document.add_paragraph(f'French Casereport:{casereport.frcasereport}')
-                document.add_paragraph(f'French Keywords:{casereport.frkeywords}')
-                document.add_paragraph(f'French Title :{casereport.frtitle}')
+                document.add_paragraph(f'French Title :{clean_xml_text(casereport.frtitle)}')
+                document.add_paragraph(f'French Casereport:{clean_xml_text(casereport.frcasereport)}')
+                document.add_paragraph(f'French Keywords:{clean_xml_text(casereport.frkeywords)}')
+                document.add_paragraph(f'French Title :{clean_xml_text(casereport.frtitle)}')
 
-                document.add_paragraph(f'Status:{casereport.status}')
-                document.add_paragraph(f'Conference:{casereport.conference}')
+                document.add_paragraph(f'Status:{clean_xml_text(casereport.status)}')
+                document.add_paragraph(f'Conference:{clean_xml_text(casereport.conference)}')
 
-                document.add_paragraph(f'Faculty :{casereport.faculty}')
+                document.add_paragraph(f'Faculty :{clean_xml_text(casereport.faculty)}')
                 document.add_page_break
             response = HttpResponse(
                 content_type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -886,35 +1029,35 @@ def exportall(request):
                                                     )
             for article in articles:
                 document.add_heading(article.title, level=1)
-                document.add_paragraph(f'Author:{article.user}')
-                document.add_paragraph(f'Presenter Name: {article.presentername}')
-                document.add_paragraph(f'Presenter Email: {article.presenteremail}')
-                document.add_paragraph(f'Presenter Phone: {article.presenterphone}')
+                document.add_paragraph(f'Author:{clean_xml_text(article.user)}')
+                document.add_paragraph(f'Presenter Name: {clean_xml_text(article.presentername)}')
+                document.add_paragraph(f'Presenter Email: {clean_xml_text(article.presenteremail)}')
+                document.add_paragraph(f'Presenter Phone: {clean_xml_text(article.presenterphone)}')
                 for author in article.authors.all():
                     document.add_paragraph(
-                        f"{author.fullname }, {author.email }, {author.phone }, ({author.affiliation})"
+                        f"{clean_xml_text(author.fullname)}, {clean_xml_text(author.email)}, {clean_xml_text(author.phone)}, ({clean_xml_text(author.affiliation)})"
                     )
-                document.add_paragraph(f'Introduction:{article.introduction}')
-                document.add_paragraph(f'Methods: {article.methods}')
-                document.add_paragraph(f'Results: {article.results}')
-                document.add_paragraph(f'Limitations: {article.limitations}')
-                document.add_paragraph(f'Conclusion: {article.conclusion}')
+                document.add_paragraph(f'Introduction:{clean_xml_text(article.introduction)}')
+                document.add_paragraph(f'Methods: {clean_xml_text(article.methods)}')
+                document.add_paragraph(f'Results: {clean_xml_text(article.results)}')
+                document.add_paragraph(f'Limitations: {clean_xml_text(article.limitations)}')
+                document.add_paragraph(f'Conclusion: {clean_xml_text(article.conclusion)}')
 
-                document.add_paragraph(f'Keywords: {article.keywords}')
+                document.add_paragraph(f'Keywords: {clean_xml_text(article.keywords)}')
 
-                document.add_paragraph(f'French Title : {article.frtitle}')
-                document.add_paragraph(f'French Introduction: {article.frintroduction}')
-                document.add_paragraph(f'French Methods: {article.frmethods}')
-                document.add_paragraph(f'French Results: {article.frresults}')
-                document.add_paragraph(f'French Results: {article.frlimitations}')
-                document.add_paragraph(f'French Conclusion: {article.frconclusion}')
+                document.add_paragraph(f'French Title : {clean_xml_text(article.frtitle)}')
+                document.add_paragraph(f'French Introduction: {clean_xml_text(article.frintroduction)}')
+                document.add_paragraph(f'French Methods: {clean_xml_text(article.frmethods)}')
+                document.add_paragraph(f'French Results: {clean_xml_text(article.frresults)}')
+                document.add_paragraph(f'French Limitations: {clean_xml_text(article.frlimitations)}')
+                document.add_paragraph(f'French Conclusion: {clean_xml_text(article.frconclusion)}')
 
-                document.add_paragraph(f'French Keywords: {article.frkeywords}')
+                document.add_paragraph(f'French Keywords: {clean_xml_text(article.frkeywords)}')
 
-                document.add_paragraph(f'Status: {article.status}')
-                document.add_paragraph(f'Conference: {article.conference}')
+                document.add_paragraph(f'Status: {clean_xml_text(article.status)}')
+                document.add_paragraph(f'Conference: {clean_xml_text(article.conference)}')
 
-                document.add_paragraph(f'Faculty : {article.faculty}')
+                document.add_paragraph(f'Faculty : {clean_xml_text(article.faculty)}')
                 document.add_page_break
             response = HttpResponse(
                 content_type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -929,5 +1072,6 @@ def exportall(request):
                'faculties':faculties
                }
     return render(request, 'article/export.html',context)
+
 
 
